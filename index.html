@@ -7,45 +7,98 @@
 <style>
   body{font-family:system-ui,sans-serif;max-width:420px;margin:2rem auto;padding:0 1rem}
   label{display:block;margin-top:1rem;font-weight:600}
-  input{width:100%;padding:.6rem;margin-top:.3rem;box-sizing:border-box}
+  input,select{width:100%;padding:.6rem;margin-top:.3rem;box-sizing:border-box}
+  .row{display:flex;gap:.5rem}
+  .row > div{flex:1}
+  .row label{font-weight:400;font-size:.9rem;margin-top:.5rem}
   button{margin-top:1.5rem;padding:.8rem;width:100%;font-size:1rem;cursor:pointer}
+  .hint{font-size:.85rem;color:#666;margin:.3rem 0 0}
 </style>
 </head>
 <body>
 <h1>✈️ Flight price alert</h1>
-<p>Get one email when a round trip drops below your budget.</p>
+<p>Get one email when a flight drops below your budget.</p>
 <form id="f">
+  <label>Trip type
+    <select id="trip">
+      <option value="round">Round trip</option>
+      <option value="oneway">One way</option>
+    </select>
+  </label>
+
   <label>From (airport code)<input id="origin" maxlength="3" placeholder="MAD" required></label>
   <label>To (airport code)<input id="destination" maxlength="3" placeholder="CPH" required></label>
-  <label>Departure<input id="depart" type="date" required></label>
-  <label>Return<input id="ret" type="date" required></label>
+
+  <label>Departure date<input id="depart" type="date" required></label>
+  <div class="row">
+    <div><label>Depart from<select id="out_from"></select></label></div>
+    <div><label>until<select id="out_to"></select></label></div>
+  </div>
+  <p class="hint">Departure time window (local time). E.g. "after 7 PM" = from 19:00 until 23:59.</p>
+
+  <div id="returnBox">
+    <label>Return date<input id="ret" type="date" required></label>
+    <div class="row">
+      <div><label>Return from<select id="ret_from"></select></label></div>
+      <div><label>until<select id="ret_to"></select></label></div>
+    </div>
+  </div>
+
   <label>Max total price (€)<input id="price" type="number" min="20" max="5000" required></label>
   <label>Your email<input id="email" type="email" required></label>
   <label><input id="nonstop" type="checkbox" checked style="width:auto"> Nonstop flights only</label>
   <button>Create alert</button>
 </form>
 <p id="msg"></p>
+
 <script>
-const API = "https://djyodfgfzxuwxxfmqsar.supabase.co";
-const KEY = "sb_publishable_0an1G0wKKwdswkI42tLE3A_sdDrD4C8";
+const API = "https://YOUR-PROJECT.supabase.co";
+const KEY = "YOUR-PUBLIC-KEY";
 const $ = id => document.getElementById(id);
+const pad = h => String(h).padStart(2, "0");
+
+// fill the hour dropdowns
+for (const id of ["out_from", "ret_from"])
+  $(id).innerHTML = [...Array(24).keys()].map(h => `<option value="${h}">${pad(h)}:00</option>`).join("");
+for (const id of ["out_to", "ret_to"]) {
+  $(id).innerHTML = [...Array(24).keys()].map(h => `<option value="${h}">${pad(h)}:59</option>`).join("");
+  $(id).value = "23";
+}
+
 const today = new Date().toISOString().slice(0, 10);
 $("depart").min = today; $("ret").min = today;
 
+// show/hide the return part for one-way trips
+function updateTrip() {
+  const oneway = $("trip").value === "oneway";
+  $("returnBox").style.display = oneway ? "none" : "block";
+  $("ret").required = !oneway;
+}
+$("trip").addEventListener("change", updateTrip);
+updateTrip();
+
 $("f").addEventListener("submit", async e => {
   e.preventDefault();
+  const oneway = $("trip").value === "oneway";
   const body = {
+    trip_type: oneway ? "oneway" : "round",
     origin: $("origin").value.trim().toUpperCase(),
     destination: $("destination").value.trim().toUpperCase(),
     depart_date: $("depart").value,
-    return_date: $("ret").value,
+    return_date: oneway ? null : $("ret").value,
+    out_from: Number($("out_from").value),
+    out_to: Number($("out_to").value),
+    ret_from: oneway ? 0 : Number($("ret_from").value),
+    ret_to: oneway ? 23 : Number($("ret_to").value),
     max_price: Number($("price").value),
     email: $("email").value.trim(),
     nonstop: $("nonstop").checked
   };
-  if (body.return_date <= body.depart_date) {
-    $("msg").textContent = "The return date must be after the departure date.";
-    return;
+  if (!oneway && body.return_date <= body.depart_date) {
+    $("msg").textContent = "The return date must be after the departure date."; return;
+  }
+  if (body.out_from > body.out_to || body.ret_from > body.ret_to) {
+    $("msg").textContent = "The time window is invalid: 'from' must be before 'until'."; return;
   }
   $("msg").textContent = "Saving…";
   try {
@@ -57,7 +110,7 @@ $("f").addEventListener("submit", async e => {
     $("msg").textContent = r.ok
       ? "✅ Alert created! You'll get one email when the price drops below your budget."
       : "❌ Could not save. The alert limit may be reached, or check the airport codes and dates.";
-    if (r.ok) $("f").reset();
+    if (r.ok) { $("f").reset(); updateTrip(); $("out_to").value = "23"; $("ret_to").value = "23"; }
   } catch { $("msg").textContent = "❌ Network error."; }
 });
 </script>
